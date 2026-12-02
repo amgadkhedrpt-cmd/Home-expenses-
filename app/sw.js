@@ -1,6 +1,5 @@
 // Service worker: يخزن ملفات التطبيق عشان يفتح بسرعة ومن غير نت. البيانات نفسها بتيجي من Google Sheets.
 const CACHE = 'hh-v1';
-const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'mock.js', 'config.js', 'manifest.json', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

@@ -1,10 +1,10 @@
 (function () {
   'use strict';
 
-  const CFG = window.APP_CONFIG || {};
-  const DEMO = !CFG.API_URL;
+  // GAS: التطبيق شغال من جوه Google Apps Script (الوضع الحقيقي). غير كده: وضع التجربة ببيانات وهمية.
+  const GAS = !!(window.google && google.script && google.script.run);
+  const DEMO = !GAS;
   const POLL_MS = 25000;
-  const LS_TOKEN = 'hh_token';
   const LS_CACHE = DEMO ? 'hh_cache_demo' : 'hh_cache';
 
   const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
@@ -87,7 +87,7 @@
   /* state                                                             */
   /* ---------------------------------------------------------------- */
   const S = {
-    token: DEMO ? 'demo' : lsGet(LS_TOKEN),
+    fatal: '',
     data: null,
     tab: 'home',
     month: ym(today()),
@@ -96,10 +96,9 @@
     reportMonth: ym(today()),
     sync: 'ok',
     sheet: null,
-    loginError: ''
   };
 
-  try { const c = lsGet(LS_CACHE); if (c && S.token) S.data = JSON.parse(c); } catch (e) { /* ignore */ }
+  try { const c = lsGet(LS_CACHE); if (c) S.data = JSON.parse(c); } catch (e) { /* ignore */ }
 
   const me = () => S.data.me;
   const names = () => S.data.names;
@@ -176,30 +175,26 @@
   /* ---------------------------------------------------------------- */
   /* API                                                               */
   /* ---------------------------------------------------------------- */
-  async function api(action, payload) {
+  function api(action, payload) {
     if (DEMO) return window.MockAPI.call(action, payload);
-    let res;
-    try {
-      res = await fetch(CFG.API_URL, {
-        method: 'POST',
-        body: JSON.stringify(Object.assign({ action: action, token: S.token }, payload || {}))
-      });
-    } catch (e) {
-      return { ok: false, error: 'network' };
-    }
-    try { return await res.json(); } catch (e) { return { ok: false, error: 'network' }; }
+    return new Promise((resolve) => {
+      google.script.run
+        .withSuccessHandler((txt) => { try { resolve(JSON.parse(txt)); } catch (e) { resolve({ ok: false, error: 'network' }); } })
+        .withFailureHandler((err) => resolve({ ok: false, error: /network|NetworkError|Failed to fetch/i.test(String(err && err.message || err)) ? 'network' : String(err && err.message || err) }))
+        .api(JSON.stringify(Object.assign({ action: action }, payload || {})));
+    });
   }
 
   function handleError(res) {
-    if (res.error === 'auth' || res.error === 'not_allowed') {
-      logout(ERR[res.error]);
+    if (res.error === 'auth' || res.error === 'not_allowed' || res.error === 'no_email') {
+      fatal(res.error);
       return;
     }
     toast(ERR[res.error] || ('حصل خطأ: ' + res.error), true);
   }
 
   function setData(res) {
-    const d = { me: res.me, names: res.names, categories: res.categories, tx: res.tx, maids: res.maids };
+    const d = { me: res.me, names: res.names, categories: res.categories, tx: res.tx, maids: res.maids, sheetUrl: res.sheetUrl || '' };
     d.tx.sort((a, b) => (b.date + (b.createdAt || '')).localeCompare(a.date + (a.createdAt || '')));
     S.data = d;
     lsSet(LS_CACHE, JSON.stringify(d));
@@ -208,7 +203,7 @@
 
   let syncing = false;
   async function refresh(silent) {
-    if (!S.token || syncing) return;
+    if (S.fatal || syncing) return;
     syncing = true;
     S.sync = 'busy'; paintSync();
     const res = await api('data');
@@ -234,11 +229,9 @@
     return true;
   }
 
-  function logout(msg) {
-    if (!DEMO && S.token) api('logout');
-    S.token = null; S.data = null; S.sheet = null;
-    lsSet(LS_TOKEN, null); lsSet(LS_CACHE, null);
-    S.loginError = msg || '';
+  function fatal(code) {
+    S.fatal = code; S.data = null; S.sheet = null;
+    lsSet(LS_CACHE, null);
     renderSheet();
     render();
   }
@@ -248,7 +241,7 @@
   /* ---------------------------------------------------------------- */
   function render() {
     const root = $('#app');
-    if (!S.token) { root.innerHTML = loginView(); mountGoogleButton(); return; }
+    if (S.fatal) { root.innerHTML = fatalView(); return; }
     if (!S.data) { root.innerHTML = '<div class="boot"><div class="spinner"></div></div>'; return; }
     const tabs = { home: homeView, log: logView, reports: reportsView };
     root.innerHTML =
@@ -640,8 +633,8 @@
 
       if (DEMO) {
         html += '<div class="actions"><button class="btn ghost" data-act="switch-user">بدّل المستخدم</button><button class="btn danger" data-act="demo-reset">إعادة بيانات التجربة</button></div>';
-      } else {
-        html += '<div class="actions"><button class="btn danger" data-act="logout">' + icon('logout') + 'تسجيل خروج</button></div>';
+      } else if (S.data.sheetUrl) {
+        html += '<div class="actions"><button class="btn ghost" data-act="open-sheet">افتح شيت جوجل</button></div>';
       }
       return html;
     }
@@ -667,52 +660,15 @@
   }
 
   /* ---------------------------------------------------------------- */
-  /* login                                                             */
+  /* access errors                                                     */
   /* ---------------------------------------------------------------- */
-  function loginView() {
-    return '<div class="login"><div>' +
-      '<img class="logo" src="icons/icon-192.png" alt="">' +
-      '<h1>مصاريف البيت</h1>' +
-      '<p>سجّل دخول بحساب جوجل بتاعك</p>' +
-      (CFG.CLIENT_ID ? '<div class="gbtn" id="gbtn"><div class="spinner"></div></div>' : '<p class="err">لسه محتاج تحط CLIENT_ID في config.js</p>') +
-      (S.loginError ? '<div class="err">' + esc(S.loginError) + '</div>' : '') +
-      '</div></div>';
-  }
-
-  let gisLoaded = false;
-  function mountGoogleButton() {
-    if (!CFG.CLIENT_ID) return;
-    const draw = () => {
-      const el = document.getElementById('gbtn');
-      if (!el || !window.google) return;
-      el.innerHTML = '';
-      google.accounts.id.initialize({ client_id: CFG.CLIENT_ID, callback: onGoogleCredential, auto_select: true, cancel_on_tap_outside: false });
-      google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', text: 'signin_with', locale: 'ar', width: 280 });
-      google.accounts.id.prompt();
-    };
-    if (gisLoaded) return draw();
-    const s = document.createElement('script');
-    s.src = 'https://accounts.google.com/gsi/client';
-    s.async = true;
-    s.onload = () => { gisLoaded = true; draw(); };
-    s.onerror = () => { S.loginError = 'مقدرتش أحمّل تسجيل دخول جوجل — اتأكد من النت'; render(); };
-    document.head.appendChild(s);
-  }
-
-  async function onGoogleCredential(resp) {
-    const el = document.getElementById('gbtn');
-    if (el) el.innerHTML = '<div class="spinner"></div>';
-    const res = await api('login', { idToken: resp.credential });
-    if (!res.ok) {
-      S.loginError = ERR[res.error] || ('خطأ: ' + res.error);
-      render();
-      return;
-    }
-    S.token = res.token;
-    S.loginError = '';
-    lsSet(LS_TOKEN, res.token);
-    render();
-    refresh();
+  function fatalView() {
+    const msg = {
+      not_allowed: 'الحساب ده مش مسموح له يدخل التطبيق. لازم تفتحه بالجيميل اللي متسجل في الشيت (تبويب Config).',
+      no_email: 'جوجل مش قادر يعرف إنت مين. اتأكد إنك داخل على حساب الجيميل في المتصفح، وإن الشيت متشارك معاك.'
+    }[S.fatal] || ('حصل خطأ: ' + S.fatal);
+    return '<div class="login"><div><h1>مصاريف البيت</h1><p class="err" style="line-height:1.8">' + esc(msg) + '</p>' +
+      '<button class="btn soft" data-act="reload">جرّب تاني</button></div></div>';
   }
 
   /* ---------------------------------------------------------------- */
@@ -760,7 +716,8 @@
       }
       case 'clear-filters': S.filters = { year: String(new Date().getFullYear()), month: '', type: '', by: '', method: '' }; render(); break;
       case 'export': exportCSV(); break;
-      case 'logout': if (confirm('تسجيل خروج؟')) logout(); break;
+      case 'reload': S.fatal = ''; render(); refresh(); break;
+      case 'open-sheet': if (S.data && S.data.sheetUrl) window.open(S.data.sheetUrl, '_blank'); break;
       case 'switch-user': { const r = await window.MockAPI.call('switchUser'); setData(r); closeSheet(); render(); toast('دلوقتي إنت: ' + names()[me()]); break; }
       case 'demo-reset': { const r = await window.MockAPI.call('reset'); setData(r); closeSheet(); render(); toast('رجعت بيانات التجربة'); break; }
     }
@@ -804,10 +761,13 @@
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(true); });
   window.addEventListener('online', () => refresh(true));
 
-  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  if (DEMO && 'serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 
+  // البيانات الأولية بتيجي مع الصفحة نفسها من السيرفر (أسرع فتح)
+  const boot = window.INITIAL_DATA;
+  if (boot) { if (boot.ok) setData(boot); else S.fatal = boot.error; }
   render();
-  if (S.token) refresh(true);
+  if (!boot) refresh(true);
 })();

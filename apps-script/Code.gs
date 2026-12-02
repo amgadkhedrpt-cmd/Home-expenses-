@@ -1,16 +1,11 @@
 /**
- * مصاريف البيت — Backend (Google Apps Script + Google Sheets)
+ * مصاريف البيت — Google Apps Script + Google Sheets
  *
- * الإعداد مرة واحدة:
- *   1) افتح Google Sheet جديد ← Extensions ← Apps Script ← الصق الملف ده كله.
- *   2) شغّل الدالة setup() مرة واحدة (هتطلب صلاحيات — وافق).
- *   3) املأ تبويب Config في الشيت (الإيميلات + CLIENT_ID).
- *   4) Deploy ← New deployment ← Web app
- *        Execute as: Me      |      Who has access: Anyone
- *   5) انسخ رابط الـ Web app وحطه في app/config.js
+ * الملف ده بيتحط في Apps Script جوه الشيت، ومعاه ملف تاني اسمه Index (Index.html).
+ * الخطوات بالتفصيل في SETUP.md
  *
- * الأمان: كل طلب لازم يكون معاه session token صادر بعد التحقق من تسجيل دخول جوجل،
- * والإيميل لازم يكون واحد من الإيميلين المكتوبين في Config.
+ * الأمان: التطبيق بيشتغل بحساب جوجل اللي فاتح بيه (Execute as: User accessing the web app)،
+ * والإيميل لازم يكون واحد من الإيميلين المكتوبين في تبويب Config.
  */
 
 const SHEET_TX = 'Transactions';
@@ -19,8 +14,6 @@ const SHEET_CONFIG = 'Config';
 
 const TX_COLS = ['id', 'type', 'date', 'amount', 'category', 'method', 'note', 'by', 'maidId', 'period', 'createdAt', 'updatedAt'];
 const MAID_COLS = ['id', 'name', 'mode', 'salary', 'cycleDays', 'payDay', 'lastPaid', 'firstPeriod'];
-
-const SESSION_DAYS = 180;
 
 // مين يقدر يسجل إيه
 const ALLOWED_TYPES = {
@@ -63,15 +56,23 @@ function setup() {
   cfg.getRange('A:B').setNumberFormat('@');
   const existing = readConfig_();
   const defaults = [
-    ['HUSBAND_EMAIL', ''],
+    ['HUSBAND_EMAIL', Session.getEffectiveUser().getEmail()],
     ['HUSBAND_NAME', 'الزوج'],
     ['WIFE_EMAIL', ''],
     ['WIFE_NAME', 'الزوجة'],
-    ['CLIENT_ID', ''],
     ['CATEGORIES', DEFAULT_CATEGORIES]
   ];
   defaults.forEach(function (kv) {
     if (!(kv[0] in existing)) cfg.appendRow(kv);
+  });
+
+  // الإعدادات والشغالات: صاحب الشيت بس اللي يعدلهم (الزوجة بتكتب في Transactions بس)
+  [cfg, maids].forEach(function (sh) {
+    if (!sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {
+      const p = sh.protect().setDescription('owner only');
+      p.removeEditors(p.getEditors());
+      if (p.canDomainEdit()) p.setDomainEdit(false);
+    }
   });
 
   const s1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('ورقة1');
@@ -89,48 +90,49 @@ function ensureSheet_(ss, name, cols) {
 }
 
 /* ------------------------------------------------------------------ */
-/* HTTP                                                                */
+/* Web app                                                             */
 /* ------------------------------------------------------------------ */
 
 function doGet() {
-  return json_({ ok: true, app: 'household-expenses' });
+  const t = HtmlService.createTemplateFromFile('Index');
+  let boot;
+  try {
+    boot = getData_(currentUser_());
+    boot.ok = true;
+  } catch (err) {
+    boot = { ok: false, error: String(err && err.message || err) };
+  }
+  // نمنع أي نص يكسر الـ <script>
+  t.boot = JSON.stringify(boot).replace(/</g, '\\u003c');
+  return t.evaluate()
+    .setTitle('مصاريف البيت')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover')
+    .addMetaTag('mobile-web-app-capable', 'yes')
+    .addMetaTag('apple-mobile-web-app-capable', 'yes');
 }
 
-function doPost(e) {
-  let req;
+// كل طلبات التطبيق بتيجي هنا عن طريق google.script.run
+function api(reqText) {
   try {
-    req = JSON.parse(e.postData.contents);
-  } catch (err) {
-    return json_({ ok: false, error: 'bad_request' });
-  }
-  try {
+    const req = JSON.parse(reqText);
     const res = route_(req);
     res.ok = true;
-    return json_(res);
+    return JSON.stringify(res);
   } catch (err) {
-    return json_({ ok: false, error: String(err && err.message || err) });
+    return JSON.stringify({ ok: false, error: String(err && err.message || err) });
   }
 }
 
 function route_(req) {
-  if (req.action === 'login') return login_(req.idToken);
-
-  const user = auth_(req.token);
+  const user = currentUser_();
   switch (req.action) {
     case 'data': return getData_(user);
     case 'save': return withLock_(function () { saveTx_(user, req.tx); return getData_(user); });
     case 'delete': return withLock_(function () { deleteTx_(user, req.id); return getData_(user); });
     case 'saveMaid': return withLock_(function () { saveMaid_(user, req.maid); return getData_(user); });
     case 'saveCategories': return withLock_(function () { saveCategories_(user, req.categories); return getData_(user); });
-    case 'logout':
-      PropertiesService.getScriptProperties().deleteProperty('S_' + req.token);
-      return {};
     default: throw new Error('unknown_action');
   }
-}
-
-function json_(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
 function withLock_(fn) {
@@ -143,53 +145,15 @@ function withLock_(fn) {
 /* Auth                                                                */
 /* ------------------------------------------------------------------ */
 
-function login_(idToken) {
-  if (!idToken) throw new Error('auth');
+function currentUser_() {
+  const email = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase();
+  if (!email) throw new Error('no_email');
   const cfg = readConfig_();
-  const resp = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(idToken), { muteHttpExceptions: true });
-  if (resp.getResponseCode() !== 200) throw new Error('auth');
-  const info = JSON.parse(resp.getContentText());
-  if (info.aud !== cfg.CLIENT_ID) throw new Error('auth');
-  if (String(info.email_verified) !== 'true') throw new Error('auth');
-
-  const email = String(info.email || '').toLowerCase();
-  const role = roleForEmail_(email, cfg);
+  let role = null;
+  if (email === String(cfg.HUSBAND_EMAIL || '').trim().toLowerCase()) role = 'husband';
+  else if (email === String(cfg.WIFE_EMAIL || '').trim().toLowerCase()) role = 'wife';
   if (!role) throw new Error('not_allowed');
-
-  const token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
-  const exp = Date.now() + SESSION_DAYS * 86400000;
-  const props = PropertiesService.getScriptProperties();
-  props.setProperty('S_' + token, JSON.stringify({ email: email, exp: exp }));
-  cleanupSessions_(props);
-
-  return { token: token };
-}
-
-function auth_(token) {
-  if (!token) throw new Error('auth');
-  const raw = PropertiesService.getScriptProperties().getProperty('S_' + token);
-  if (!raw) throw new Error('auth');
-  const s = JSON.parse(raw);
-  if (s.exp < Date.now()) throw new Error('auth');
-  const cfg = readConfig_();
-  const role = roleForEmail_(s.email, cfg);
-  if (!role) throw new Error('not_allowed');
-  return { email: s.email, role: role };
-}
-
-function roleForEmail_(email, cfg) {
-  if (email && email === String(cfg.HUSBAND_EMAIL || '').trim().toLowerCase()) return 'husband';
-  if (email && email === String(cfg.WIFE_EMAIL || '').trim().toLowerCase()) return 'wife';
-  return null;
-}
-
-function cleanupSessions_(props) {
-  const all = props.getProperties();
-  const now = Date.now();
-  Object.keys(all).forEach(function (k) {
-    if (k.indexOf('S_') !== 0) return;
-    try { if (JSON.parse(all[k]).exp < now) props.deleteProperty(k); } catch (e) { props.deleteProperty(k); }
-  });
+  return { email: email, role: role };
 }
 
 /* ------------------------------------------------------------------ */
@@ -200,6 +164,7 @@ function getData_(user) {
   const cfg = readConfig_();
   return {
     me: user.role,
+    sheetUrl: SpreadsheetApp.getActiveSpreadsheet().getUrl(),
     names: { husband: cfg.HUSBAND_NAME || 'الزوج', wife: cfg.WIFE_NAME || 'الزوجة' },
     categories: String(cfg.CATEGORIES || DEFAULT_CATEGORIES).split(',').map(function (s) { return s.trim(); }).filter(String),
     tx: readRows_(SHEET_TX, TX_COLS).map(function (r) { r.amount = Number(r.amount) || 0; return r; }),
