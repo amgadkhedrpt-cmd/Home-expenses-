@@ -31,5 +31,5 @@ html = f'''<!doctype html>
 </body>
 </html>
 '''
-(root / 'apps-script/Index.html').write_text(html, encoding='utf-8')
+(root / 'apps-script/Index-full.html').write_text(html, encoding='utf-8')
 print('wrote apps-script/Index.html', len(html), 'bytes')
