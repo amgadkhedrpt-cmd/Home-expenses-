@@ -1,12 +1,4 @@
-/**
- * مصاريف البيت — Google Apps Script + Google Sheets
- *
- * الملف ده بيتحط في Apps Script جوه الشيت، ومعاه ملف تاني اسمه Index (Index.html).
- * الخطوات بالتفصيل في SETUP.md
- *
- * الأمان: التطبيق بيشتغل بحساب جوجل اللي فاتح بيه (Execute as: User accessing the web app)،
- * والإيميل لازم يكون واحد من الإيميلين المكتوبين في تبويب Config.
- */
+// Household expenses - Google Apps Script backend. See apps-script/SETUP.md
 
 const SHEET_TX = 'Transactions';
 const SHEET_MAIDS = 'Maids';
@@ -15,7 +7,6 @@ const SHEET_CONFIG = 'Config';
 const TX_COLS = ['id', 'type', 'date', 'amount', 'category', 'method', 'note', 'by', 'maidId', 'period', 'createdAt', 'updatedAt'];
 const MAID_COLS = ['id', 'name', 'mode', 'salary', 'cycleDays', 'payDay', 'lastPaid', 'firstPeriod'];
 
-// مين يقدر يسجل إيه
 const ALLOWED_TYPES = {
   husband: ['handover', 'mine', 'maid'],
   wife: ['wife']
@@ -27,17 +18,14 @@ const METHODS = {
   maid: ['bank', 'cash', 'instapay']
 };
 
-const DEFAULT_CATEGORIES = 'سوبر ماركت,خضار وفاكهة,لحوم وفراخ,فواتير,أطفال,صيدلية,صيانة,أخرى';
+const DEFAULT_CATEGORIES = '\u0633\u0648\u0628\u0631 \u0645\u0627\u0631\u0643\u062a,\u062e\u0636\u0627\u0631 \u0648\u0641\u0627\u0643\u0647\u0629,\u0644\u062d\u0648\u0645 \u0648\u0641\u0631\u0627\u062e,\u0641\u0648\u0627\u062a\u064a\u0631,\u0623\u0637\u0641\u0627\u0644,\u0635\u064a\u062f\u0644\u064a\u0629,\u0635\u064a\u0627\u0646\u0629,\u0623\u062e\u0631\u0649';
 
-/* ------------------------------------------------------------------ */
-/* Setup                                                               */
-/* ------------------------------------------------------------------ */
+// Setup
 
 function setup() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
 
   const tx = ensureSheet_(ss, SHEET_TX, TX_COLS);
-  // نخلي الأعمدة النصية نص صريح عشان الشيت ميحوّلش التواريخ لأرقام
   ['A', 'B', 'C', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'].forEach(function (c) {
     tx.getRange(c + ':' + c).setNumberFormat('@');
   });
@@ -47,8 +35,8 @@ function setup() {
   if (maids.getLastRow() < 2) {
     const thisMonth = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM');
     maids.getRange(2, 1, 2, MAID_COLS.length).setValues([
-      ['m1', 'الشغالة الأولى', 'cycle', 9500, 26, '', '', ''],
-      ['m2', 'الشغالة الثانية', 'monthly', 2000, '', 10, '', thisMonth]
+      ['m1', '\u0627\u0644\u0634\u063a\u0627\u0644\u0629 \u0627\u0644\u0623\u0648\u0644\u0649', 'cycle', 9500, 26, '', '', ''],
+      ['m2', '\u0627\u0644\u0634\u063a\u0627\u0644\u0629 \u0627\u0644\u062b\u0627\u0646\u064a\u0629', 'monthly', 2000, '', 10, '', thisMonth]
     ]);
   }
 
@@ -57,16 +45,15 @@ function setup() {
   const existing = readConfig_();
   const defaults = [
     ['HUSBAND_EMAIL', Session.getEffectiveUser().getEmail()],
-    ['HUSBAND_NAME', 'الزوج'],
+    ['HUSBAND_NAME', '\u0627\u0644\u0632\u0648\u062c'],
     ['WIFE_EMAIL', ''],
-    ['WIFE_NAME', 'الزوجة'],
+    ['WIFE_NAME', '\u0627\u0644\u0632\u0648\u062c\u0629'],
     ['CATEGORIES', DEFAULT_CATEGORIES]
   ];
   defaults.forEach(function (kv) {
     if (!(kv[0] in existing)) cfg.appendRow(kv);
   });
 
-  // الإعدادات والشغالات: صاحب الشيت بس اللي يعدلهم (الزوجة بتكتب في Transactions بس)
   [cfg, maids].forEach(function (sh) {
     if (!sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {
       const p = sh.protect().setDescription('owner only');
@@ -75,7 +62,7 @@ function setup() {
     }
   });
 
-  const s1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('ورقة1');
+  const s1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('\u0648\u0631\u0642\u06291');
   if (s1 && s1.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(s1);
 }
 
@@ -89,9 +76,7 @@ function ensureSheet_(ss, name, cols) {
   return sh;
 }
 
-/* ------------------------------------------------------------------ */
-/* Web app                                                             */
-/* ------------------------------------------------------------------ */
+// Web app
 
 function doGet() {
   const t = HtmlService.createTemplateFromFile('Index');
@@ -102,16 +87,14 @@ function doGet() {
   } catch (err) {
     boot = { ok: false, error: String(err && err.message || err) };
   }
-  // نمنع أي نص يكسر الـ <script>
   t.boot = JSON.stringify(boot).replace(/</g, '\\u003c');
   return t.evaluate()
-    .setTitle('مصاريف البيت')
+    .setTitle('\u0645\u0635\u0627\u0631\u064a\u0641 \u0627\u0644\u0628\u064a\u062a')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover')
     .addMetaTag('mobile-web-app-capable', 'yes')
     .addMetaTag('apple-mobile-web-app-capable', 'yes');
 }
 
-// كل طلبات التطبيق بتيجي هنا عن طريق google.script.run
 function api(reqText) {
   try {
     const req = JSON.parse(reqText);
@@ -141,9 +124,7 @@ function withLock_(fn) {
   try { return fn(); } finally { lock.releaseLock(); }
 }
 
-/* ------------------------------------------------------------------ */
-/* Auth                                                                */
-/* ------------------------------------------------------------------ */
+// Auth
 
 function currentUser_() {
   const email = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase();
@@ -156,16 +137,14 @@ function currentUser_() {
   return { email: email, role: role };
 }
 
-/* ------------------------------------------------------------------ */
-/* Data                                                                */
-/* ------------------------------------------------------------------ */
+// Data
 
 function getData_(user) {
   const cfg = readConfig_();
   return {
     me: user.role,
     sheetUrl: SpreadsheetApp.getActiveSpreadsheet().getUrl(),
-    names: { husband: cfg.HUSBAND_NAME || 'الزوج', wife: cfg.WIFE_NAME || 'الزوجة' },
+    names: { husband: cfg.HUSBAND_NAME || '\u0627\u0644\u0632\u0648\u062c', wife: cfg.WIFE_NAME || '\u0627\u0644\u0632\u0648\u062c\u0629' },
     categories: String(cfg.CATEGORIES || DEFAULT_CATEGORIES).split(',').map(function (s) { return s.trim(); }).filter(String),
     tx: readRows_(SHEET_TX, TX_COLS).map(function (r) { r.amount = Number(r.amount) || 0; return r; }),
     maids: readRows_(SHEET_MAIDS, MAID_COLS).map(function (m) {
@@ -255,9 +234,7 @@ function saveCategories_(user, cats) {
   setConfig_('CATEGORIES', list.join(','));
 }
 
-/* ------------------------------------------------------------------ */
-/* Sheet helpers                                                       */
-/* ------------------------------------------------------------------ */
+// Sheet helpers
 
 function sheet_(name) {
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
