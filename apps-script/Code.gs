@@ -11,7 +11,7 @@ const SHEET_TX = 'Transactions';
 const SHEET_MAIDS = 'Maids';
 const SHEET_CONFIG = 'Config';
 
-const TX_COLS = ['id', 'type', 'date', 'amount', 'category', 'method', 'note', 'by', 'maidId', 'period', 'createdAt', 'updatedAt'];
+const TX_COLS = ['id', 'type', 'date', 'amount', 'category', 'method', 'note', 'by', 'maidId', 'period', 'createdAt', 'updatedAt', 'receipt'];
 const MAID_COLS = ['id', 'name', 'mode', 'salary', 'cycleDays', 'payDay', 'lastPaid', 'firstPeriod'];
 
 const ALLOWED_TYPES = {
@@ -33,7 +33,8 @@ function setup() {
   const ss = ss_();
 
   const tx = ensureSheet_(ss, SHEET_TX, TX_COLS);
-  ['A', 'B', 'C', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'].forEach(function (c) {
+  if (tx.getRange(1, TX_COLS.length).getValue() !== 'receipt') tx.getRange(1, TX_COLS.length).setValue('receipt').setFontWeight('bold');
+  ['A', 'B', 'C', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M'].forEach(function (c) {
     tx.getRange(c + ':' + c).setNumberFormat('@');
   });
 
@@ -70,6 +71,8 @@ function setup() {
       if (p.canDomainEdit()) p.setDomainEdit(false);
     }
   });
+
+  receiptsFolder_();
 
   const s1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('\u0648\u0631\u0642\u06291');
   if (s1 && s1.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(s1);
@@ -128,6 +131,8 @@ function route_(req) {
     case 'save': return withLock_(function () { saveTx_(user, req.tx); return getData_(user); });
     case 'delete': return withLock_(function () { deleteTx_(user, req.id); return getData_(user); });
     case 'saveMaid': return withLock_(function () { saveMaid_(user, req.maid); return getData_(user); });
+    case 'scan': return scanReceipt_(user, req);
+    case 'receipt': return getReceipt_(String(req.id || ''));
     case 'saveCategories': return withLock_(function () { saveCategories_(user, req.categories); return getData_(user); });
     default: throw new Error('unknown_action');
   }
@@ -191,8 +196,10 @@ function saveTx_(user, t) {
     method: String(t.method || ''),
     note: String(t.note || '').slice(0, 300),
     maidId: String(t.maidId || ''),
-    period: String(t.period || '')
+    period: String(t.period || ''),
+    receipt: String(t.receipt || '')
   };
+  if (clean.receipt && !/^[\w-]{10,80}$/.test(clean.receipt)) throw new Error('bad_request');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(clean.date)) throw new Error('invalid_date');
   if (!(clean.amount > 0) || clean.amount > 10000000) throw new Error('invalid_amount');
   if (clean.period && !/^\d{4}-\d{2}$/.test(clean.period)) throw new Error('invalid_period');
@@ -321,4 +328,83 @@ function setConfig_(key, value) {
     if (String(keys[i][0]).trim() === key) { sh.getRange(i + 2, 2).setValue(value); return; }
   }
   sh.appendRow([key, value]);
+}
+
+// Receipts: the photo is kept in a Drive folder and read by Gemini to suggest amount / category.
+// One-time setup: Project Settings > Script Properties > add GEMINI_API_KEY (from aistudio.google.com).
+
+function receiptsFolder_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('RECEIPTS_FOLDER_ID');
+  if (id) {
+    try { return DriveApp.getFolderById(id); } catch (err) { props.deleteProperty('RECEIPTS_FOLDER_ID'); }
+  }
+  const folder = DriveApp.createFolder('\u0645\u0635\u0627\u0631\u064a\u0641 \u0627\u0644\u0628\u064a\u062a - \u0641\u0648\u0627\u062a\u064a\u0631');
+  props.setProperty('RECEIPTS_FOLDER_ID', folder.getId());
+  return folder;
+}
+
+function scanReceipt_(user, req) {
+  const mime = String(req.mime || 'image/jpeg');
+  const data = String(req.image || '');
+  if (!/^image\/(jpeg|png|webp)$/.test(mime) || !data || data.length > 8000000) throw new Error('bad_image');
+
+  const name = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd_HH-mm-ss') + '_' + user.role + '.jpg';
+  const file = receiptsFolder_().createFile(Utilities.newBlob(Utilities.base64Decode(data), mime, name));
+  const out = { receipt: file.getId(), guess: null, aiError: '' };
+
+  const key = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  if (!key) { out.aiError = 'no_ai_key'; return out; }
+  try {
+    out.guess = askGemini_(key, mime, data);
+  } catch (err) {
+    out.aiError = String(err && err.message || err).slice(0, 200);
+  }
+  return out;
+}
+
+function askGemini_(key, mime, data) {
+  const cats = String(readConfig_().CATEGORIES || DEFAULT_CATEGORIES).split(',').map(function (c) { return c.trim(); }).filter(String);
+  const today = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd');
+  const prompt = [
+    'You read a photo of a purchase receipt / invoice from Egypt (usually Arabic, prices in EGP).',
+    'Return ONLY a JSON object with these keys:',
+    '"amount": the final total actually paid (number, no currency, use the grand total after discounts/VAT; convert Arabic-Indic digits),',
+    '"date": the receipt date as YYYY-MM-DD, or "" if not visible (today is ' + today + '),',
+    '"category": exactly one item copied from this list that best fits the purchase: ' + JSON.stringify(cats) + ',',
+    '"note": a very short Arabic description, e.g. the store name and main items (max 60 characters).',
+    'If the image is not a receipt, return {"amount":0,"date":"","category":"","note":""}.'
+  ].join('\n');
+  const model = PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || 'gemini-flash-latest';
+  const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { 'x-goog-api-key': key },
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: data } }] }],
+      generationConfig: { temperature: 0, responseMimeType: 'application/json' }
+    })
+  });
+  if (res.getResponseCode() !== 200) throw new Error('ai_http_' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 150));
+  const body = JSON.parse(res.getContentText());
+  const parts = (((body.candidates || [])[0] || {}).content || {}).parts || [];
+  const text = parts.map(function (p) { return p.text || ''; }).join('').replace(/^```(json)?|```$/g, '').trim();
+  const g = JSON.parse(text);
+  const amount = Number(String(g.amount || 0).replace(/[^\d.]/g, ''));
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(g.date || '')) ? String(g.date) : '';
+  const category = cats.indexOf(String(g.category || '').trim()) >= 0 ? String(g.category).trim() : '';
+  return { amount: amount > 0 ? amount : 0, date: date, category: category, note: String(g.note || '').slice(0, 80) };
+}
+
+function getReceipt_(id) {
+  if (!/^[\w-]{10,80}$/.test(id)) throw new Error('bad_request');
+  const file = DriveApp.getFileById(id);
+  const folderId = receiptsFolder_().getId();
+  const parents = file.getParents();
+  let inFolder = false;
+  while (parents.hasNext()) if (parents.next().getId() === folderId) inFolder = true;
+  if (!inFolder) throw new Error('forbidden');
+  const blob = file.getBlob();
+  return { mime: blob.getContentType(), image: Utilities.base64Encode(blob.getBytes()) };
 }

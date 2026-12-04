@@ -80,11 +80,11 @@
           if (!ex) throw new Error('not_found');
           if (ex.by !== role) throw new Error('forbidden');
           if (METHODS[ex.type].indexOf(t.method) < 0) throw new Error('invalid_method');
-          Object.assign(ex, { date: t.date, amount: Number(t.amount), category: t.category || '', method: t.method, note: t.note || '', maidId: t.maidId || '', period: t.period || '', updatedAt: new Date().toISOString() });
+          Object.assign(ex, { date: t.date, amount: Number(t.amount), category: t.category || '', method: t.method, note: t.note || '', maidId: t.maidId || '', period: t.period || '', receipt: t.receipt || '', updatedAt: new Date().toISOString() });
         } else {
           if (ALLOWED[role].indexOf(t.type) < 0) throw new Error('forbidden');
           if (METHODS[t.type].indexOf(t.method) < 0) throw new Error('invalid_method');
-          db.tx.push({ id: uid(), type: t.type, date: t.date, amount: Number(t.amount), category: t.category || '', method: t.method, note: t.note || '', by: role, maidId: t.maidId || '', period: t.period || '', createdAt: new Date().toISOString(), updatedAt: '' });
+          db.tx.push({ id: uid(), type: t.type, date: t.date, amount: Number(t.amount), category: t.category || '', method: t.method, note: t.note || '', by: role, maidId: t.maidId || '', period: t.period || '', receipt: t.receipt || '', createdAt: new Date().toISOString(), updatedAt: '' });
         }
         save(db); return view(db);
       }
@@ -106,6 +106,11 @@
         if (role !== 'husband') throw new Error('forbidden');
         db.categories = p.categories.filter(Boolean);
         save(db); return view(db);
+      }
+      case 'scan': return { ok: true, receipt: 'demo-receipt-' + uid(), aiError: '', guess: { amount: 345.5, date: iso(new Date()), category: db.categories[0], note: 'كارفور — تجربة' } };
+      case 'receipt': {
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#fff"/><text x="150" y="200" font-size="22" text-anchor="middle">فاتورة تجربة</text></svg>';
+        return { ok: true, mime: 'image/svg+xml', image: btoa(unescape(encodeURIComponent(svg))) };
       }
       case 'logout': return { ok: true };
       default: throw new Error('unknown_action');

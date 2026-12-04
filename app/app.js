@@ -26,7 +26,8 @@
     invalid_method: 'اختار طريقة الدفع',
     not_found: 'الحركة دي مش موجودة (يمكن اتحذفت)',
     setup_required: 'لازم تشغّل setup() في Apps Script الأول',
-    network: 'مفيش اتصال بالإنترنت'
+    network: 'مفيش اتصال بالإنترنت',
+    bad_image: 'الصورة دي مش مدعومة، جرّب صورة تانية'
   };
 
   /* ---------------------------------------------------------------- */
@@ -373,7 +374,7 @@
       html +=
         '<button class="tx" data-act="tx" data-id="' + esc(t.id) + '">' +
           '<span class="ic ' + t.type + '">' + icon(t.type) + '</span>' +
-          '<span class="body"><b>' + esc(txTitle(t)) + '</b><span>' + esc(sub.join(' · ')) + '</span></span>' +
+          '<span class="body"><b>' + esc(txTitle(t)) + (t.receipt ? ' <small>🧾</small>' : '') + '</b><span>' + esc(sub.join(' · ')) + '</span></span>' +
           '<span class="amt' + (t.type === 'handover' ? ' plus' : '') + '">' + money(t.amount) + '</span>' +
         '</button>';
     });
@@ -509,7 +510,7 @@
   const chips = (field, opts, val) => '<div class="chips">' + opts.map((o) => '<button type="button" class="' + (o[0] === val ? 'on' : '') + '" data-act="pick" data-f="' + field + '" data-v="' + esc(o[0]) + '">' + esc(o[1]) + '</button>').join('') + '</div>';
 
   function newTx(type, extra) {
-    const base = { id: '', type: type, amount: '', date: today(), category: '', method: METHODS[type][0], note: '', maidId: '', period: '' };
+    const base = { id: '', type: type, amount: '', date: today(), category: '', method: METHODS[type][0], note: '', maidId: '', period: '', receipt: '' };
     return Object.assign(base, extra || {});
   }
 
@@ -546,6 +547,7 @@
           '<button class="' + (f.type === 'mine' ? 'on' : '') + '" data-act="type" data-v="mine">مصروف مباشر</button>' +
           '</div>';
       }
+      if (f.type === 'wife' || f.type === 'mine') html += receiptBlock(f);
       html += '<div class="amount-input"><input type="text" inputmode="decimal" placeholder="0" data-model="amount" value="' + esc(f.amount) + '" aria-label="المبلغ"><span>ج.م</span></div>';
 
       if (f.type === 'wife' || f.type === 'mine') {
@@ -588,6 +590,7 @@
           '<div class="kv"><span>سجّلها</span><b>' + esc(names()[t.by]) + '</b></div>' +
           (t.note ? '<div class="kv"><span>ملاحظة</span><b>' + esc(t.note) + '</b></div>' : '') +
         '</div>' +
+        (t.receipt ? '<button class="btn soft" style="width:100%;margin-top:12px" data-act="show-receipt" data-id="' + esc(t.receipt) + '">🧾 عرض الفاتورة</button>' : '') +
         '<div class="readonly-note">الحركة دي مسجّلة باسم ' + esc(names()[t.by]) + '، وهو بس اللي يقدر يعدّلها أو يحذفها.</div>';
     },
 
@@ -640,6 +643,72 @@
     }
   };
 
+  function receiptBlock(f) {
+    if (S.sheet.scanning) return '<div class="receipt-box busy"><span class="spinner" style="width:18px;height:18px;border-width:2px"></span> بيقرا الفاتورة… ثواني</div>';
+    if (f.receipt) {
+      return '<div class="receipt-box"><span>🧾 الفاتورة مرفقة</span>' +
+        '<button type="button" class="link-btn" data-act="show-receipt" data-id="' + esc(f.receipt) + '">عرض</button>' +
+        '<button type="button" class="link-btn danger" data-act="remove-receipt">إزالة</button></div>';
+    }
+    return '<label class="receipt-box pick">📷 صوّر الفاتورة وهو يملا المبلغ والبند<input type="file" accept="image/*" data-receipt hidden></label>';
+  }
+
+  function shrinkImage(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const max = 1600;
+        const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.naturalWidth * k);
+        c.height = Math.round(img.naturalHeight * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/jpeg', 0.82).split(',')[1]);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad_image')); };
+      img.src = url;
+    });
+  }
+
+  async function scanReceipt(file) {
+    const sheet = S.sheet;
+    if (!sheet || !file) return;
+    sheet.scanning = true; renderSheet();
+    let image;
+    try { image = await shrinkImage(file); } catch (e) { sheet.scanning = false; renderSheet(); return toast(ERR.bad_image, true); }
+    const res = await api('scan', { image: image, mime: 'image/jpeg' });
+    sheet.scanning = false;
+    if (S.sheet !== sheet) return;
+    if (!res.ok) { renderSheet(); return handleError(res); }
+    const f = sheet.f;
+    f.receipt = res.receipt;
+    const g = res.guess;
+    if (g) {
+      if (g.amount > 0) f.amount = String(g.amount);
+      if (g.category) f.category = g.category;
+      if (g.date && g.date <= addDays(today(), 1) && g.date >= addDays(today(), -120)) f.date = g.date;
+      if (g.note && !String(f.note || '').trim()) f.note = g.note;
+    }
+    renderSheet();
+    if (g && g.amount > 0) toast('راجع البيانات قبل التسجيل ✓');
+    else if (res.aiError === 'no_ai_key') toast('الفاتورة اتحفظت، بس القراءة التلقائية لسه مش متفعّلة', true);
+    else toast('الفاتورة اتحفظت، بس مقدرتش أقرا المبلغ — اكتبه بنفسك', true);
+  }
+
+  async function showReceipt(id) {
+    const box = document.createElement('div');
+    box.className = 'receipt-view';
+    box.innerHTML = '<div class="spinner"></div>';
+    box.addEventListener('click', () => box.remove());
+    document.body.appendChild(box);
+    const res = await api('receipt', { id: id });
+    if (!document.body.contains(box)) return;
+    if (!res.ok) { box.remove(); return handleError(res); }
+    box.innerHTML = '<img alt="الفاتورة" src="data:' + esc(res.mime) + ';base64,' + res.image + '"><span class="close-hint">اضغط في أي مكان للإغلاق</span>';
+  }
+
   async function saveTx(btn) {
     const f = S.sheet.f;
     const amount = Number(String(f.amount).replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/,/g, ''));
@@ -648,7 +717,7 @@
     if (!f.method) return toast('اختار طريقة الدفع', true);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) return toast('اختار التاريخ', true);
     busy(btn, true);
-    const ok = await mutate('save', { tx: { id: f.id, type: f.type, date: f.date, amount: amount, category: f.category, method: f.method, note: (f.note || '').trim(), maidId: f.maidId, period: f.period } }, f.id ? 'اتعدّلت ✓' : 'اتسجّلت ✓');
+    const ok = await mutate('save', { tx: { id: f.id, type: f.type, date: f.date, amount: amount, category: f.category, method: f.method, note: (f.note || '').trim(), maidId: f.maidId, period: f.period, receipt: f.receipt || '' } }, f.id ? 'اتعدّلت ✓' : 'اتسجّلت ✓');
     if (!ok) busy(btn, false);
   }
 
@@ -689,6 +758,8 @@
       case 'type': S.sheet.f.type = v; S.sheet.f.method = METHODS[v][0]; S.sheet.f.category = ''; renderSheet(); break;
       case 'pick': S.sheet.f[el.dataset.f] = v; renderSheet(); break;
       case 'save-tx': saveTx(el); break;
+      case 'show-receipt': showReceipt(id); break;
+      case 'remove-receipt': S.sheet.f.receipt = ''; renderSheet(); break;
       case 'delete': {
         if (!confirm('متأكد إنك عايز تحذف الحركة دي؟')) return;
         busy(el, true);
@@ -734,6 +805,7 @@
   document.addEventListener('change', (e) => {
     const el = e.target;
     if (el.dataset.model && S.sheet) { S.sheet.f && (S.sheet.f[el.dataset.model] = el.value); }
+    if (el.hasAttribute('data-receipt')) { const file = el.files && el.files[0]; el.value = ''; scanReceipt(file); return; }
     if (el.dataset.filter) { S.filters[el.dataset.filter] = el.value; render(); }
     if (el.dataset.actChange === 'report-year') { S.reportYear = el.value; render(); }
     if (el.dataset.actChange === 'report-month') { S.reportMonth = el.value; render(); }

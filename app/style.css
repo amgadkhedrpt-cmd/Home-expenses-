@@ -313,3 +313,15 @@ table.report tfoot td { font-weight: 700; border-bottom: 0; }
 .settings-list .kv:last-child { border-bottom: 0; }
 .maid .alert svg { width: 18px; height: 18px; flex: none; }
 .maid .avatar svg { width: 20px; height: 20px; }
+
+/* receipts */
+.receipt-box { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 14px; border-radius: 14px; border: 1.5px dashed var(--primary); background: var(--primary-soft); color: var(--primary); font-weight: 600; font-size: 14px; }
+.receipt-box.pick { justify-content: center; cursor: pointer; }
+.receipt-box.busy { justify-content: center; }
+.receipt-box span:first-child { flex: 1; }
+.receipt-box .link-btn { font-size: 14px; }
+.receipt-box .link-btn.danger { color: #b42318; }
+.tx .body b small { font-size: 12px; }
+.receipt-view { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.88); display: grid; place-items: center; padding: 16px; }
+.receipt-view img { max-width: 100%; max-height: 85vh; border-radius: 8px; }
+.receipt-view .close-hint { position: absolute; bottom: 20px; inset-inline: 0; text-align: center; color: #ddd; font-size: 13px; }
