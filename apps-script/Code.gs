@@ -1,5 +1,12 @@
 // Household expenses - Google Apps Script backend. See apps-script/SETUP.md
 
+// The Google Sheet that holds the data (works even if this script is not bound to it).
+const SPREADSHEET_ID = '180RXP8Y2ecl7pk1H3ijZuQVfqFlbOojGg0Q-ck7gnos';
+
+function ss_() {
+  return SPREADSHEET_ID ? SpreadsheetApp.openById(SPREADSHEET_ID) : SpreadsheetApp.getActiveSpreadsheet();
+}
+
 const SHEET_TX = 'Transactions';
 const SHEET_MAIDS = 'Maids';
 const SHEET_CONFIG = 'Config';
@@ -23,7 +30,7 @@ const DEFAULT_CATEGORIES = '\u0633\u0648\u0628\u0631 \u0645\u0627\u0631\u0643\u0
 // Setup
 
 function setup() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = ss_();
 
   const tx = ensureSheet_(ss, SHEET_TX, TX_COLS);
   ['A', 'B', 'C', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'].forEach(function (c) {
@@ -159,7 +166,7 @@ function getData_(user) {
   const cfg = readConfig_();
   return {
     me: user.role,
-    sheetUrl: SpreadsheetApp.getActiveSpreadsheet().getUrl(),
+    sheetUrl: ss_().getUrl(),
     names: { husband: cfg.HUSBAND_NAME || '\u0627\u0644\u0632\u0648\u062c', wife: cfg.WIFE_NAME || '\u0627\u0644\u0632\u0648\u062c\u0629' },
     categories: String(cfg.CATEGORIES || DEFAULT_CATEGORIES).split(',').map(function (s) { return s.trim(); }).filter(String),
     tx: readRows_(SHEET_TX, TX_COLS).map(function (r) { r.amount = Number(r.amount) || 0; return r; }),
@@ -253,13 +260,13 @@ function saveCategories_(user, cats) {
 // Sheet helpers
 
 function sheet_(name) {
-  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  const sh = ss_().getSheetByName(name);
   if (!sh) throw new Error('setup_required');
   return sh;
 }
 
 function tz_() {
-  return SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || 'Africa/Cairo';
+  return ss_().getSpreadsheetTimeZone() || 'Africa/Cairo';
 }
 
 function readRows_(name, cols) {
@@ -297,7 +304,7 @@ function findRow_(sh, id) {
 }
 
 function readConfig_() {
-  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_CONFIG);
+  const sh = ss_().getSheetByName(SHEET_CONFIG);
   const out = {};
   if (!sh || sh.getLastRow() < 2) return out;
   sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function (r) {
