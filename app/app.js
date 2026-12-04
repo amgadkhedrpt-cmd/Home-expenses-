@@ -181,12 +181,12 @@
       google.script.run
         .withSuccessHandler((txt) => { try { resolve(JSON.parse(txt)); } catch (e) { resolve({ ok: false, error: 'network' }); } })
         .withFailureHandler((err) => resolve({ ok: false, error: /network|NetworkError|Failed to fetch/i.test(String(err && err.message || err)) ? 'network' : String(err && err.message || err) }))
-        .api(JSON.stringify(Object.assign({ action: action }, payload || {})));
+        .api(JSON.stringify(Object.assign({ action: action, key: window.APP_KEY || '' }, payload || {})));
     });
   }
 
   function handleError(res) {
-    if (res.error === 'auth' || res.error === 'not_allowed' || res.error === 'no_email') {
+    if (res.error === 'auth' || res.error === 'not_allowed' || res.error === 'no_email' || res.error === 'bad_key') {
       fatal(res.error);
       return;
     }
@@ -665,6 +665,7 @@
   function fatalView() {
     const msg = {
       not_allowed: 'الحساب ده مش مسموح له يدخل التطبيق. لازم تفتحه بالجيميل اللي متسجل في الشيت (تبويب Config).',
+      bad_key: 'الرابط ده مش صحيح. افتح الرابط الشخصي اللي اتبعتلك بالظبط.',
       no_email: 'جوجل مش قادر يعرف إنت مين. اتأكد إنك داخل على حساب الجيميل في المتصفح، وإن الشيت متشارك معاك.'
     }[S.fatal] || ('حصل خطأ: ' + S.fatal);
     return '<div class="login"><div><h1>مصاريف البيت</h1><p class="err" style="line-height:1.8">' + esc(msg) + '</p>' +
