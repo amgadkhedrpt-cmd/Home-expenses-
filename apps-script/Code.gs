@@ -48,7 +48,9 @@ function setup() {
     ['HUSBAND_NAME', '\u0627\u0644\u0632\u0648\u062c'],
     ['WIFE_EMAIL', ''],
     ['WIFE_NAME', '\u0627\u0644\u0632\u0648\u062c\u0629'],
-    ['CATEGORIES', DEFAULT_CATEGORIES]
+    ['CATEGORIES', DEFAULT_CATEGORIES],
+    ['HUSBAND_KEY', newKey_()],
+    ['WIFE_KEY', newKey_()]
   ];
   defaults.forEach(function (kv) {
     if (!(kv[0] in existing)) cfg.appendRow(kv);
@@ -66,6 +68,10 @@ function setup() {
   if (s1 && s1.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(s1);
 }
 
+function newKey_() {
+  return Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 8);
+}
+
 function ensureSheet_(ss, name, cols) {
   let sh = ss.getSheetByName(name);
   if (!sh) sh = ss.insertSheet(name);
@@ -78,16 +84,18 @@ function ensureSheet_(ss, name, cols) {
 
 // Web app
 
-function doGet() {
+function doGet(e) {
+  const key = String((e && e.parameter && e.parameter.k) || '');
   const t = HtmlService.createTemplateFromFile('Index');
   let boot;
   try {
-    boot = getData_(currentUser_());
+    boot = getData_(currentUser_(key));
     boot.ok = true;
   } catch (err) {
     boot = { ok: false, error: String(err && err.message || err) };
   }
   t.boot = JSON.stringify(boot).replace(/</g, '\\u003c');
+  t.key = JSON.stringify(key).replace(/</g, '\\u003c');
   return t.evaluate()
     .setTitle('\u0645\u0635\u0627\u0631\u064a\u0641 \u0627\u0644\u0628\u064a\u062a')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover')
@@ -107,7 +115,7 @@ function api(reqText) {
 }
 
 function route_(req) {
-  const user = currentUser_();
+  const user = currentUser_(String(req.key || ''));
   switch (req.action) {
     case 'data': return getData_(user);
     case 'save': return withLock_(function () { saveTx_(user, req.tx); return getData_(user); });
@@ -126,10 +134,18 @@ function withLock_(fn) {
 
 // Auth
 
-function currentUser_() {
-  const email = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase();
-  if (!email) throw new Error('no_email');
+// Each person opens a personal link ending in ?k=KEY (keys live in the Config tab).
+// If there is no key, fall back to the signed-in Google account.
+function currentUser_(key) {
   const cfg = readConfig_();
+  if (key && key.length >= 16) {
+    if (key === String(cfg.HUSBAND_KEY || '').trim()) return { email: '', role: 'husband' };
+    if (key === String(cfg.WIFE_KEY || '').trim()) return { email: '', role: 'wife' };
+    throw new Error('bad_key');
+  }
+  let email = '';
+  try { email = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase(); } catch (err) { email = ''; }
+  if (!email) throw new Error('no_email');
   let role = null;
   if (email === String(cfg.HUSBAND_EMAIL || '').trim().toLowerCase()) role = 'husband';
   else if (email === String(cfg.WIFE_EMAIL || '').trim().toLowerCase()) role = 'wife';

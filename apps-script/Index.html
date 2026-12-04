@@ -4,7 +4,7 @@
   <base target="_top">
   <meta charset="utf-8">
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/amgadkhedrpt-cmd/Home-expenses-@e7242a14b8b7f78a9c020990d1566084844ecab6/app/style.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/amgadkhedrpt-cmd/Home-expenses-@d1cfe4e66be0db2997ec61160ba9b7a1db737448/app/style.css">
 </head>
 <body>
   <div id="app"><p style="padding:40px;text-align:center;font:16px sans-serif;color:#555">Loading...</p></div>
@@ -12,11 +12,12 @@
   <div id="toast"></div>
   <script>
     window.INITIAL_DATA = <?!= boot ?>;
+    window.APP_KEY = <?!= key ?>;
     window.onerror = function (msg) {
       document.getElementById('app').innerHTML = '<p style="padding:24px;font:15px sans-serif;color:#b42318;direction:ltr">Error: ' + String(msg).replace(/</g, '&lt;') + '</p>';
     };
   </script>
-  <script src="https://cdn.jsdelivr.net/gh/amgadkhedrpt-cmd/Home-expenses-@e7242a14b8b7f78a9c020990d1566084844ecab6/app/app.js"
+  <script src="https://cdn.jsdelivr.net/gh/amgadkhedrpt-cmd/Home-expenses-@d1cfe4e66be0db2997ec61160ba9b7a1db737448/app/app.js"
           onerror="document.getElementById('app').innerHTML='<p style=&quot;padding:24px;font:15px sans-serif;color:#b42318&quot;>Could not load app.js</p>'"></script>
 </body>
 </html>
